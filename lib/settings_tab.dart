@@ -700,6 +700,19 @@ class SettingsTab extends StatelessWidget {
             ],
             Divider(color: state._dividerColor),
             _buildSwitchTile(
+              AppTranslations.translate('settings_spellcheck_title', state._displayLanguage),
+              AppTranslations.translate('settings_spellcheck_desc', state._displayLanguage),
+              state._useSpellcheck,
+              (val) {
+                state.updateState(() {
+                  state._useSpellcheck = val;
+                  state._saveSetting('useSpellcheck', val);
+                  AutocorrectEngine.isSpellcheckEnabled = val;
+                });
+              },
+            ),
+            Divider(color: state._dividerColor),
+            _buildSwitchTile(
               AppTranslations.translate('enable_slash_commands', state._displayLanguage),
               AppTranslations.translate('enable_slash_commands_desc', state._displayLanguage),
               state._useSlashCommands,

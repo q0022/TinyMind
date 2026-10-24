@@ -537,9 +537,10 @@ class AppDelegate: FlutterAppDelegate {
             if isBufferEmpty {
                 return event
             }
+            let keystrokeSnapshot = self.osKeystrokeCount
             DispatchQueue.main.async { [weak self] in
                 guard let self = self else { return }
-                self.channel?.invokeMethod("onBackspace", arguments: ["osKeystrokeCount": self.osKeystrokeCount])
+                self.channel?.invokeMethod("onBackspace", arguments: ["osKeystrokeCount": keystrokeSnapshot])
             }
             return event
         }
@@ -581,13 +582,15 @@ class AppDelegate: FlutterAppDelegate {
                     }
                     print("AppDelegate: handleKeyEvent: invoking onKey for '\(chars)' with layout \(layout)")
                     fflush(stdout)
+                    // จับค่านับคีย์ ณ ขณะเกิดเหตุการณ์ (ไม่ใช่ตอน main queue ทำงาน) เพื่อไม่ให้ Dart เข้าใจว่าประมวลผลคีย์ที่พิมพ์ตามมาแล้ว
+                    let keystrokeSnapshot = self.osKeystrokeCount
                     DispatchQueue.main.async { [weak self] in
                         guard let self = self else { return }
                         self.channel?.invokeMethod("onKey", arguments: [
                             "char": chars,
                             "keyCode": keyCode,
                             "layout": layout,
-                            "osKeystrokeCount": self.osKeystrokeCount
+                            "osKeystrokeCount": keystrokeSnapshot
                         ])
                     }
                 }

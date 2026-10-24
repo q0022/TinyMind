@@ -164,6 +164,7 @@ class _MainDashboardState extends State<MainDashboard> with WindowListener {
 
   bool _useOSKeyboards = true;
   bool _useSlashCommands = true;
+  bool _useSpellcheck = true;
   bool _useCodeFilter = true;
   bool _isKoreanEnabled = false;
   bool _isJapaneseEnabled = false;
@@ -620,6 +621,8 @@ class _MainDashboardState extends State<MainDashboard> with WindowListener {
 
       // โหลดคำข้าม
       _ignoredWords = prefs.getStringList('ignoredWords') ?? [];
+      AutocorrectEngine.userIgnoredWords.clear();
+      AutocorrectEngine.userIgnoredWords.addAll(_ignoredWords.map((w) => w.toLowerCase()));
 
       // โหลดคลังคำศัพท์ภาษาอังกฤษของผู้ใช้
       final userEnList = prefs.getStringList('userEnWords') ?? [];
@@ -640,6 +643,8 @@ class _MainDashboardState extends State<MainDashboard> with WindowListener {
       _useCustomHotkey = prefs.getBool('useCustomHotkey') ?? false;
       _useOSKeyboards = prefs.getBool('useOSKeyboards') ?? true;
       _useSlashCommands = prefs.getBool('useSlashCommands') ?? true;
+      _useSpellcheck = prefs.getBool('useSpellcheck') ?? true;
+      AutocorrectEngine.isSpellcheckEnabled = _useSpellcheck;
       _useCodeFilter = prefs.getBool('useCodeFilter') ?? true;
       AutocorrectEngine.isCodeFilterEnabled = _useCodeFilter;
       _isKoreanEnabled = prefs.getBool('isKoreanEnabled') ?? false;
@@ -704,15 +709,28 @@ class _MainDashboardState extends State<MainDashboard> with WindowListener {
 
   // ส่งข้อมูล Hotkey ไปยัง Native
   Future<void> _updateNativeHotkey() async {
-    try {
-      await _platform.invokeMethod('updateHotkey', {
-        'modifier': _hotkeyModifier,
-        'key': _hotkeyKey,
-        'useCustom': _useCustomHotkey,
-      });
-      AppLogger.log("Dart: updateHotkey sent: $_hotkeyModifier + $_hotkeyKey, useCustom: $_useCustomHotkey");
-    } catch (e) {
-      AppLogger.log("Dart: Error updating native hotkey: $e");
+    // ฝั่ง Native อาจยังตั้ง MethodChannel handler ไม่เสร็จตอนเปิดแอป (MissingPluginException)
+    // ทำให้ Hotkey ที่ตั้งเองถูกข้ามและใช้ค่าเริ่มต้นแทน จึงต้อง retry จนกว่าจะส่งสำเร็จ
+    const int maxAttempts = 20;
+    for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        await _platform.invokeMethod('updateHotkey', {
+          'modifier': _hotkeyModifier,
+          'key': _hotkeyKey,
+          'useCustom': _useCustomHotkey,
+        });
+        AppLogger.log("Dart: updateHotkey sent: $_hotkeyModifier + $_hotkeyKey, useCustom: $_useCustomHotkey (attempt $attempt)");
+        return;
+      } on MissingPluginException catch (e) {
+        if (attempt == maxAttempts) {
+          AppLogger.log("Dart: Error updating native hotkey after $attempt attempts: $e");
+          return;
+        }
+        await Future.delayed(const Duration(milliseconds: 500));
+      } catch (e) {
+        AppLogger.log("Dart: Error updating native hotkey: $e");
+        return;
+      }
     }
   }
 
@@ -1317,7 +1335,7 @@ class _MainDashboardState extends State<MainDashboard> with WindowListener {
       if (_currentBuffer != expectedBuffer) {
         if (decidedWord != null && decidedWord != trimmedWord && _currentBuffer.startsWith(expectedBuffer)) {
           final String suffix = _currentBuffer.substring(expectedBuffer.length);
-          final bool isTh = decidedWord == wordTh;
+          final bool isTh = RegExp(r'[ก-์]').hasMatch(decidedWord);
           final String convertedSuffix = AutocorrectEngine.convertLayout(
             suffix,
             languageCode: isTh ? 'th' : 'en',
@@ -1350,7 +1368,7 @@ class _MainDashboardState extends State<MainDashboard> with WindowListener {
 
       if (decidedWord != null) {
         if (decidedWord != trimmedWord) {
-          final bool isTh = decidedWord == wordTh;
+          final bool isTh = RegExp(r'[ก-์]').hasMatch(decidedWord);
           final String languageCode = isTh ? 'th' : 'en';
           
           final dummyResult = CorrectionResult(
@@ -2142,6 +2160,13 @@ class _MainDashboardState extends State<MainDashboard> with WindowListener {
             }
           }
         }
+        converted = AutocorrectEngine.fixConvertedEnglishTypo(
+          converted,
+          originalTh: _currentBuffer.trimRight(),
+          forceAllow: true,
+        );
+      } else {
+        converted = AutocorrectEngine.fixConvertedThaiTypo(converted, originalEn: _currentBuffer.trimRight());
       }
       
       final int backspaces = _calculateBackspaces(_currentBuffer, converted);
@@ -2196,6 +2221,13 @@ class _MainDashboardState extends State<MainDashboard> with WindowListener {
             }
           }
         }
+        converted = AutocorrectEngine.fixConvertedEnglishTypo(
+          converted,
+          originalTh: lastWord,
+          forceAllow: true,
+        );
+      } else {
+        converted = AutocorrectEngine.fixConvertedThaiTypo(converted, originalEn: lastWord);
       }
       
       final String convertedEndingChars = AutocorrectEngine.convertLayout(
@@ -2233,6 +2265,7 @@ class _MainDashboardState extends State<MainDashboard> with WindowListener {
       }
     }
 
+    AutocorrectEngine.userIgnoredWords.add(lowerWord);
     if (!_ignoredWords.contains(lowerWord)) {
       setState(() {
         _ignoredWords.add(lowerWord);
@@ -2246,6 +2279,8 @@ class _MainDashboardState extends State<MainDashboard> with WindowListener {
   Future<void> _removeWordFromIgnoreList(String word) async {
     final lowerWord = word.trim().toLowerCase();
     if (lowerWord.isEmpty) return;
+
+    AutocorrectEngine.userIgnoredWords.remove(lowerWord);
 
     bool removedEn = false;
     if (AutocorrectEngine.userEnWords.contains(lowerWord)) {

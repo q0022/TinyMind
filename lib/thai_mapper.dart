@@ -31,6 +31,24 @@ class ThaiMapper implements LanguageMapper {
     'ใช่', 'ไม่ใช่', 'เข้าใจ', 'ไม่เข้าใจ', 'ขอบคุณ', 'ขอโทษ', 'ยินดี', 'ตกลง', 'ยกเลิก', 'บันทึก', 'เปิด', 'ปิด', 'สร้าง', 'ลบ',
     'เพิ่ม', 'ลด', 'ค้นหา', 'กรุณา', 'โปรด', 'ช่วย', 'หน่อย', 'นะ', 'คะ', 'ด้วยนะ', 'เขียน', 'โค้ด', 'โปรแกรม', 'คอมพิวเตอร์',
     'ดีใจ', 'ดึก', 'ตรวจสอบ', 'ทดสอบ', 'อ.พาน', 'จ้า', 'อิอิ', '555', '5555', '55555',
+    'แบบ', 'ว่า', 'แบบว่า', 'แปล', 'แปลว่า', 'เพราะว่า', 'แต่ว่า', 'คิดว่า', 'บอกว่า', 'เรียกว่า', 'ถือว่า',
+    'ใช่ป่ะ', 'ใช่มั้ย', 'แล้วใช่ป่ะ', 'แล้วใช่มั้ย', 'ป่ะ', 'มั้ย', 'อ่ะ', 'เนี่ย', 'แหละ', 'เลย', 'กำลัง', 'ต้อง', 'ต้องการ',
+    'สามารถ', 'ปัญหา', 'ระบบ', 'ข้อมูล', 'ไฟล์', 'หน้าจอ', 'คีย์บอร์ด', 'ภาษา', 'ภาษาไทย', 'อังกฤษ', 'เปลี่ยน', 'สลับ',
+    'ถูกต้อง', 'ผิด', 'แก้', 'แก้ไข', 'คำผิด', 'เหมือน', 'เหมือนกัน', 'ยังไง', 'นิดนึง', 'เดี๋ยว', 'ตอนนี้', 'พรุ่งนี้', 'เมื่อวาน', 'วันนี้',
+    'เฉย', 'เฉยๆ', 'เลยๆ', 'เรื่อย', 'เรื่อยๆ', 'ค่อย', 'ค่อยๆ', 'บ่อย', 'บ่อยๆ', 'ง่าย', 'ง่ายๆ', 'สบาย', 'สบายๆ',
+    'ละ', 'ล่ะ', 'ซะ', 'สิ', 'เถอะ', 'หรอก', 'มั้ง', 'เนอะ', 'จัง', 'แบบละ', 'แบบล่ะ', 'เอาละ', 'ดีละ', 'ไปละ', 'สังเกต', 'อนุญาต',
+  };
+
+  // ตารางปุ่มข้างเคียงในแนวนอนบนคีย์บอร์ด QWERTY สำหรับตรวจจับนิ้วเบียดขณะพิมพ์ลืมเปลี่ยนภาษา
+  static const Map<String, List<String>> _qwertyAdjacentKeys = {
+    'q': ['w'], 'w': ['q', 'e'], 'e': ['w', 'r'], 'r': ['e', 't'], 't': ['r', 'y'],
+    'y': ['t', 'u'], 'u': ['y', 'i'], 'i': ['u', 'o'], 'o': ['i', 'p'], 'p': ['o', '['],
+    '[': ['p', ']'], ']': ['[', '\\'], '\\': [']'],
+    'a': ['s'], 's': ['a', 'd'], 'd': ['s', 'f'], 'f': ['d', 'g'], 'g': ['f', 'h'],
+    'h': ['g', 'j'], 'j': ['h', 'k'], 'k': ['j', 'l'], 'l': ['k', ';'], ';': ['l', "'"],
+    "'": [';'],
+    'z': ['x'], 'x': ['z', 'c'], 'c': ['x', 'v'], 'v': ['c', 'b'], 'b': ['v', 'n'],
+    'n': ['b', 'm'], 'm': ['n', ','], ',': ['m', '.'], '.': [',', '/'], '/': ['.'],
   };
 
   @override
@@ -56,6 +74,7 @@ class ThaiMapper implements LanguageMapper {
   @override
   bool isValidPattern(String text) {
     if (text.isEmpty) return false;
+    if (RegExp(r'([ก-ฮ])\1\1').hasMatch(text)) return false; // ห้ามมีพยัญชนะตัวเดียวกันซ้ำ 3 ตัวติดกัน (เช่น ลลล)
     if (RegExp(r'[ิีึืั็ํุู][ิีึืั็ํุู]').hasMatch(text)) return false;
     if (RegExp(r'[่้๊๋์][่้๊๋์]').hasMatch(text)) return false;
     if (RegExp(r'[ิีึืั็ํุู][ะาำ]|[ะาำ][ิีึืั็ํุู]').hasMatch(text)) return false; // สระบน/ล่างและสระท้ายคำห้ามติดกัน
@@ -93,6 +112,9 @@ class ThaiMapper implements LanguageMapper {
   @override
   bool isValidPatternStrict(String thText, String originalEnText) {
     if (thText.isEmpty || thText.length < 3) return false;
+
+    // ห้ามมีพยัญชนะไทยตัวเดียวกันซ้ำ 3 ตัวติดกัน (เช่น ลลล ใน แลลละ)
+    if (RegExp(r'([ก-ฮ])\1\1').hasMatch(thText)) return false;
 
     // หากข้อความมีความยาวมาก (เช่น เกิน 9 ตัวอักษร) เราจะมองว่าเป็น "ประโยคยาว"
     // และผ่อนปรนกฎการตรวจสอบโครงสร้างคำเดี่ยวบางข้อที่อาจทำให้เกิด false positive
@@ -247,6 +269,184 @@ class ThaiMapper implements LanguageMapper {
 
   @override
   bool isCommonWord(String text) {
-    return _commonThWords.contains(text);
+    if (_commonThWords.contains(text)) return true;
+    if (text.endsWith('ๆ') && text.length >= 2) {
+      final base = text.replaceAll(RegExp(r'ๆ+$'), '');
+      if (base.isNotEmpty && _commonThWords.contains(base)) return true;
+    }
+    return false;
+  }
+
+  /// ตรวจสอบว่าข้อความนี้อยู่ในคลังคำหลัก, คลังส่วนตัว (Ignore List), หรือเกิดจากการประกอบคำในคลังต่อกัน 100% หรือไม่
+  bool isKnownOrCompoundWord(String text, Set<String> userDict) {
+    if (text.isEmpty) return false;
+    final lower = text.toLowerCase();
+    if (_commonThWords.contains(text) || userDict.contains(lower)) {
+      return true;
+    }
+
+    final int n = text.length;
+    if (n > 30) return false;
+    final List<bool> dp = List<bool>.filled(n + 1, false);
+    dp[0] = true;
+
+    for (int i = 0; i < n; i++) {
+      if (!dp[i]) continue;
+      // อนุญาตให้ไม้ยมก (ๆ) ต่อท้ายคำในคลังได้ทันที (เช่น เลยๆ, เฉยๆ, ดีๆ, จริงๆ)
+      if (i > 0 && text[i] == 'ๆ') {
+        dp[i + 1] = true;
+      }
+      for (int j = i + 2; j <= n; j++) {
+        final sub = text.substring(i, j);
+        if (_commonThWords.contains(sub) || userDict.contains(sub.toLowerCase())) {
+          dp[j] = true;
+        }
+      }
+    }
+    return dp[n];
+  }
+
+  /// สร้างรายการคำภาษาไทยที่เป็นไปได้จากการกดปุ่มข้างเคียงคลาดเคลื่อน (คัดเฉพาะคำที่มีความหมายในคลังคำเท่านั้น)
+  List<String> getKeyboardNeighborThaiCandidates(String enInput) {
+    final Set<String> candidates = {};
+    if (enInput.length < 3 || enInput.length > 20) return [];
+    final String originalTh = convertToTarget(enInput);
+
+    // 1. กรณีเบิ้ลปุ่มข้างเคียง เช่น c]];jk (กด ]] แทน [[ -> แบบว่า)
+    for (int i = 0; i < enInput.length - 1; i++) {
+      if (enInput[i] == enInput[i + 1]) {
+        final neighbors = _qwertyAdjacentKeys[enInput[i]];
+        if (neighbors != null) {
+          for (final adj in neighbors) {
+            final candEn = enInput.substring(0, i) + adj + adj + enInput.substring(i + 2);
+            final candTh = convertToTarget(candEn);
+            if (candTh != originalTh &&
+                !RegExp(r'[เแโใไ]$').hasMatch(candTh) &&
+                isValidPatternStrict(candTh, candEn) &&
+                isKnownOrCompoundWord(candTh, const {})) {
+              candidates.add(candTh);
+            }
+          }
+        }
+      }
+    }
+
+    // 2. กรณีกดปุ่มข้างเคียงคลาดเคลื่อน 1 ตำแหน่ง
+    for (int i = 0; i < enInput.length; i++) {
+      // ล็อกปุ่ม 'q' (ๆ) ท้ายคำไม่ให้ถูกเปลี่ยนเป็น 'w' (ไ)
+      if (i == enInput.length - 1 && enInput[i] == 'q') continue;
+      final neighbors = _qwertyAdjacentKeys[enInput[i]];
+      if (neighbors != null) {
+        for (final adj in neighbors) {
+          final candEn = enInput.substring(0, i) + adj + enInput.substring(i + 1);
+          final candTh = convertToTarget(candEn);
+          if (candTh != originalTh &&
+              !RegExp(r'[เแโใไ]$').hasMatch(candTh) &&
+              isValidPatternStrict(candTh, candEn) &&
+              isKnownOrCompoundWord(candTh, const {})) {
+            candidates.add(candTh);
+          }
+        }
+      }
+    }
+
+    return candidates.toList();
+  }
+
+  /// สร้างรายการคำภาษาอังกฤษที่เป็นไปได้จากการกดปุ่มข้างเคียงคลาดเคลื่อน (Adjacent Key Candidates)
+  List<String> getKeyboardNeighborEnglishCandidates(String enInput) {
+    final Set<String> candidates = {};
+    if (enInput.length < 4 || enInput.length > 20) return [];
+    final String lower = enInput.toLowerCase();
+
+    // 1. กรณีเบิ้ลปุ่มข้างเคียง เช่น hekko (กด kk แทน ll -> hello)
+    for (int i = 0; i < lower.length - 1; i++) {
+      if (lower[i] == lower[i + 1]) {
+        final neighbors = _qwertyAdjacentKeys[lower[i]];
+        if (neighbors != null) {
+          for (final adj in neighbors) {
+            if (!RegExp(r'^[a-z]$').hasMatch(adj)) continue;
+            final cand = lower.substring(0, i) + adj + adj + lower.substring(i + 2);
+            if (RegExp(r'^[a-z]+$').hasMatch(cand)) {
+              candidates.add(_matchCasing(enInput, cand));
+            }
+          }
+        }
+      }
+    }
+
+    // 2. กรณีกดปุ่มข้างเคียงคลาดเคลื่อน 1 ตำแหน่ง เช่น hellp -> hello, tesr -> test, hel;o -> hello
+    for (int i = 0; i < lower.length; i++) {
+      final neighbors = _qwertyAdjacentKeys[lower[i]];
+      if (neighbors != null) {
+        for (final adj in neighbors) {
+          if (!RegExp(r'^[a-z]$').hasMatch(adj)) continue;
+          final cand = lower.substring(0, i) + adj + lower.substring(i + 1);
+          if (RegExp(r'^[a-z]+$').hasMatch(cand)) {
+            candidates.add(_matchCasing(enInput, cand));
+          }
+        }
+      }
+    }
+
+    return candidates.toList();
+  }
+
+  String _matchCasing(String original, String lowerCandidate) {
+    if (original.isEmpty || lowerCandidate.isEmpty) return lowerCandidate;
+    if (original == original.toUpperCase() && original != original.toLowerCase()) {
+      return lowerCandidate.toUpperCase();
+    }
+    if (original[0] == original[0].toUpperCase() && original[0] != original[0].toLowerCase()) {
+      return lowerCandidate[0].toUpperCase() + lowerCandidate.substring(1);
+    }
+    return lowerCandidate;
+  }
+
+  /// แก้คำผิดจากการกดปุ่มข้างเคียงหลังสลับภาษา (ทำงานเฉพาะกับคำที่ไม่อยู่ในคลัง Dict / Ignore List เท่านั้น)
+  String? tryFixKeyboardTypoFromDict(String thText, String enInput, Set<String> userDict) {
+    if (thText.isEmpty || enInput.isEmpty) return null;
+
+    // หากคำนี้อยู่ในคลัง Dict หรือ Ignore List อยู่แล้ว ไม่ต้องแก้ไขใดๆ ทั้งสิ้น
+    if (isKnownOrCompoundWord(thText, userDict)) {
+      return null;
+    }
+
+    // 1. ตรวจสอบกรณีเบิ้ลปุ่มข้างเคียงผิด (เช่น c]];jk -> แลลว่า -> แก้เป็น c[[;jk -> แบบว่า)
+    // เทียบเป้าหมายกับคลังคำมาตรฐาน (const {}) เท่านั้น เพื่อป้องกันไม่ให้ดึงคำพิมพ์ผิดที่เคยค้างใน Ignore List มาทับ
+    for (int i = 0; i < enInput.length - 1; i++) {
+      if (enInput[i] == enInput[i + 1]) {
+        final neighbors = _qwertyAdjacentKeys[enInput[i]];
+        if (neighbors != null) {
+          for (final adj in neighbors) {
+            final candEn = enInput.substring(0, i) + adj + adj + enInput.substring(i + 2);
+            final candTh = convertToTarget(candEn);
+            if (isValidPatternStrict(candTh, candEn) && isKnownOrCompoundWord(candTh, const {})) {
+              return candTh;
+            }
+          }
+        }
+      }
+    }
+
+    // 2. ตรวจสอบกรณีกดปุ่มข้างเคียงผิด 1 ตำแหน่ง เมื่อคำเดิมมีพยัญชนะซ้ำผิดธรรมชาติหรือโครงสร้างผิดปกติ
+    final bool hasSuspiciousDoubleConsonant =
+        RegExp(r'([ก-ฮ])\1').hasMatch(thText) && !thText.contains('รร');
+    if (hasSuspiciousDoubleConsonant || !isValidPatternStrict(thText, enInput)) {
+      for (int i = 0; i < enInput.length; i++) {
+        final neighbors = _qwertyAdjacentKeys[enInput[i]];
+        if (neighbors != null) {
+          for (final adj in neighbors) {
+            final candEn = enInput.substring(0, i) + adj + enInput.substring(i + 1);
+            final candTh = convertToTarget(candEn);
+            if (isValidPatternStrict(candTh, candEn) && isKnownOrCompoundWord(candTh, const {})) {
+              return candTh;
+            }
+          }
+        }
+      }
+    }
+
+    return null;
   }
 }

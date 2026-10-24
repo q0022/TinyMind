@@ -97,14 +97,27 @@ class DictionaryTab extends StatelessWidget {
         const SizedBox(height: 20),
 
         if (state._dictionarySubTab == 0) ...[
-          // ช่องพิมพ์เพิ่มคำศัพท์ละเว้น
+          // ช่องพิมพ์ค้นหาและเพิ่มคำศัพท์ละเว้น (Real-time Filter & Add)
           Row(
             children: [
               Expanded(
                 child: TextField(
                   controller: state._ignoreWordController,
+                  onChanged: (_) => state.updateState(() {}),
                   decoration: InputDecoration(
                     hintText: AppTranslations.translate('dict_input_hint', state._displayLanguage),
+                    prefixIcon: Icon(Icons.search_rounded, size: 18, color: state._textColorSecondary),
+                    suffixIcon: state._ignoreWordController.text.isNotEmpty
+                        ? IconButton(
+                            icon: Icon(Icons.close_rounded, size: 16, color: state._textColorSecondary),
+                            onPressed: () {
+                              state.updateState(() {
+                                state._ignoreWordController.clear();
+                              });
+                            },
+                            splashRadius: 14,
+                          )
+                        : null,
                     contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                     filled: true,
                     fillColor: state._surfaceColor,
@@ -136,76 +149,94 @@ class DictionaryTab extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 16),
-          // แถบข้อมูลสรุปและปุ่มล้างคลังประวัติ
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                "${AppTranslations.translate('ignored_count_label', state._displayLanguage)}: ${state._ignoredWords.length}",
-                style: TextStyle(fontSize: 12, color: state._textColorSecondary),
-              ),
-              if (state._ignoredWords.isNotEmpty || AutocorrectEngine.userEnWords.isNotEmpty)
-                TextButton.icon(
-                  onPressed: () => _clearPersonalDictionary(context),
-                  icon: const Icon(Icons.delete_sweep_rounded, size: 16, color: Colors.redAccent),
-                  label: Text(
-                    AppTranslations.translate('dict_clear_all_btn', state._displayLanguage),
-                    style: const TextStyle(color: Colors.redAccent, fontSize: 12, fontWeight: FontWeight.bold),
-                  ),
-                  style: TextButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    minimumSize: Size.zero,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          // รายชื่อคำละเว้น
-          Expanded(
-            child: Container(
-              decoration: BoxDecoration(
-                color: state._surfaceColor,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: state._borderColor),
-              ),
-              child: state._ignoredWords.isEmpty
-                  ? Center(
-                      child: Text(
-                        AppTranslations.translate('dict_empty', state._displayLanguage),
-                        style: TextStyle(color: state._textColorTertiary, fontSize: 13),
-                      ),
-                    )
-                  : ListView.separated(
-                      padding: const EdgeInsets.all(8),
-                      itemCount: state._ignoredWords.length,
-                      separatorBuilder: (_, __) => const SizedBox(height: 4),
-                      itemBuilder: (context, index) {
-                        final word = state._ignoredWords[index];
-                        return Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                          decoration: BoxDecoration(
-                            color: state._isDark ? Colors.white.withOpacity(0.02) : Colors.black.withOpacity(0.02),
-                            borderRadius: BorderRadius.circular(6),
+          Builder(
+            builder: (context) {
+              final query = state._ignoreWordController.text.trim().toLowerCase();
+              final filteredWords = query.isEmpty
+                  ? state._ignoredWords
+                  : state._ignoredWords.where((w) => w.toLowerCase().contains(query)).toList();
+
+              return Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // แถบข้อมูลสรุปและปุ่มล้างคลังประวัติ
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          query.isEmpty
+                              ? "${AppTranslations.translate('ignored_count_label', state._displayLanguage)}: ${state._ignoredWords.length}"
+                              : "${AppTranslations.translate('ignored_count_label', state._displayLanguage)}: ${filteredWords.length} / ${state._ignoredWords.length}",
+                          style: TextStyle(fontSize: 12, color: state._textColorSecondary),
+                        ),
+                        if (state._ignoredWords.isNotEmpty || AutocorrectEngine.userEnWords.isNotEmpty)
+                          TextButton.icon(
+                            onPressed: () => _clearPersonalDictionary(context),
+                            icon: const Icon(Icons.delete_sweep_rounded, size: 16, color: Colors.redAccent),
+                            label: Text(
+                              AppTranslations.translate('dict_clear_all_btn', state._displayLanguage),
+                              style: const TextStyle(color: Colors.redAccent, fontSize: 12, fontWeight: FontWeight.bold),
+                            ),
+                            style: TextButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                              minimumSize: Size.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
                           ),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text(
-                                word,
-                                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
-                              ),
-                              IconButton(
-                                icon: const Icon(Icons.delete_outline, color: Colors.redAccent, size: 18),
-                                onPressed: () => _removeIgnoreWord(word),
-                                splashRadius: 16,
-                              ),
-                            ],
-                          ),
-                        );
-                      },
+                      ],
                     ),
-            ),
+                    const SizedBox(height: 12),
+                    // รายชื่อคำละเว้น
+                    Expanded(
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: state._surfaceColor,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: state._borderColor),
+                        ),
+                        child: filteredWords.isEmpty
+                            ? Center(
+                                child: Text(
+                                  AppTranslations.translate('dict_empty', state._displayLanguage),
+                                  style: TextStyle(color: state._textColorTertiary, fontSize: 13),
+                                ),
+                              )
+                            : ListView.separated(
+                                padding: const EdgeInsets.all(8),
+                                itemCount: filteredWords.length,
+                                separatorBuilder: (_, __) => const SizedBox(height: 4),
+                                itemBuilder: (context, index) {
+                                  final word = filteredWords[index];
+                                  return Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                                    decoration: BoxDecoration(
+                                      color: state._isDark ? Colors.white.withOpacity(0.02) : Colors.black.withOpacity(0.02),
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: Row(
+                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        Text(
+                                          word,
+                                          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+                                        ),
+                                        IconButton(
+                                          icon: const Icon(Icons.delete_outline, color: Colors.redAccent, size: 18),
+                                          onPressed: () => _removeIgnoreWord(word),
+                                          splashRadius: 16,
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                },
+                              ),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
           ),
         ] else ...[
           // ช่องพิมพ์เพิ่มคีย์ลัดคำย่อ
@@ -339,6 +370,7 @@ class DictionaryTab extends StatelessWidget {
     if (text.isNotEmpty && !state._ignoredWords.contains(text)) {
       state.updateState(() {
         state._ignoredWords.add(text);
+        AutocorrectEngine.userIgnoredWords.add(text);
         state._ignoreWordController.clear();
       });
       state._saveSetting('ignoredWords', state._ignoredWords);
@@ -349,6 +381,7 @@ class DictionaryTab extends StatelessWidget {
     state.updateState(() {
       state._ignoredWords.remove(word);
       final lowerWord = word.trim().toLowerCase();
+      AutocorrectEngine.userIgnoredWords.remove(lowerWord);
       if (AutocorrectEngine.userEnWords.contains(lowerWord)) {
         AutocorrectEngine.userEnWords.remove(lowerWord);
         SharedPreferences.getInstance().then((prefs) {
@@ -404,6 +437,7 @@ class DictionaryTab extends StatelessWidget {
                 
                 state.updateState(() {
                   state._ignoredWords.clear();
+                  AutocorrectEngine.userIgnoredWords.clear();
                   AutocorrectEngine.userEnWords.clear();
                 });
                 

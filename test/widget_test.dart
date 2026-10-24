@@ -186,6 +186,76 @@ void main() {
     expect(vResult!.correctedWord, equals('version'));
     expect(vResult.isToTargetLanguage, isFalse);
 
+    // 20b. Test post-conversion keyboard-neighbor typo correction (c]];jk -> แลลว่า -> แบบว่า) and Dict bypass
+    final baebWaLocal = AutocorrectEngine.checkAndCorrectLocal('c]];jk');
+    expect(baebWaLocal, isNotNull);
+    expect(baebWaLocal!.correctedWord, equals('แบบว่า'));
+    final baebWaStrict = AutocorrectEngine.checkAndCorrectLocalStrict('c]];jk');
+    expect(baebWaStrict, isNotNull);
+    expect(baebWaStrict!.correctedWord, equals('แบบว่า'));
+    expect(AutocorrectEngine.fixConvertedThaiTypo('แลลว่า', originalEn: 'c]];jk'), equals('แบบว่า'));
+
+    // Words already in userIgnoredWords should bypass typo modification
+    AutocorrectEngine.userIgnoredWords.add('แลลว่า');
+    expect(AutocorrectEngine.fixConvertedThaiTypo('แลลว่า', originalEn: 'c]];jk'), equals('แลลว่า'));
+    AutocorrectEngine.userIgnoredWords.remove('แลลว่า');
+
+    // 20c. Test English post-conversion keyboard-neighbor typo correction (้ำสสย -> hellp -> hello) and safety guards
+    final helloLocal = AutocorrectEngine.checkAndCorrectLocal('้ำสสย');
+    expect(helloLocal, isNotNull);
+    expect(helloLocal!.correctedWord, equals('hello'));
+    final helloStrict = AutocorrectEngine.checkAndCorrectLocalStrict('้ำสสย');
+    expect(helloStrict, isNotNull);
+    expect(helloStrict!.correctedWord, equals('hello'));
+    final hekkoLocal = AutocorrectEngine.checkAndCorrectLocal('้ำาาน');
+    expect(hekkoLocal, isNotNull);
+    expect(hekkoLocal!.correctedWord, equals('hello'));
+    final testLocal = AutocorrectEngine.checkAndCorrectLocal('ะำหพ');
+    expect(testLocal, isNotNull);
+    expect(testLocal!.correctedWord, equals('test'));
+
+    // English words in userIgnoredWords should bypass typo modification
+    AutocorrectEngine.userIgnoredWords.add('hellp');
+    expect(AutocorrectEngine.fixConvertedEnglishTypo('hellp', originalTh: '้ำสสย'), equals('hellp'));
+    AutocorrectEngine.userIgnoredWords.remove('hellp');
+
+    // 20d. Test ไม้ยมก (ๆ) suffix words (g]pq -> เลยๆ, gCpq -> เฉยๆ, fuqq -> ดีๆๆ) and c[[]t -> แบบละ (never แลลละ)
+    final loeiLoei = AutocorrectEngine.checkAndCorrectLocalStrict('g]pq');
+    expect(loeiLoei, isNotNull);
+    expect(loeiLoei!.correctedWord, equals('เลยๆ'));
+    final choeiChoei = AutocorrectEngine.checkAndCorrectLocalStrict('gCpq');
+    expect(choeiChoei, isNotNull);
+    expect(choeiChoei!.correctedWord, equals('เฉยๆ'));
+
+    final baebLa = AutocorrectEngine.checkAndCorrectLocalStrict('c[[]t');
+    expect(baebLa, isNotNull);
+    expect(baebLa!.correctedWord, equals('แบบละ'));
+    expect(AutocorrectEngine.fixConvertedThaiTypo('แบบละ', originalEn: 'c[[]t'), equals('แบบละ'));
+    final mapper = ThaiMapper();
+    expect(mapper.getKeyboardNeighborThaiCandidates('c[[]t'), isNot(contains('แลลละ')));
+    expect(mapper.getKeyboardNeighborThaiCandidates('c]];jk'), equals(['แบบว่า']));
+    expect(mapper.isValidPatternStrict('แลลละ', 'c]]]t'), isFalse);
+
+    // 20e. Test isSpellcheckEnabled toggle (when disabled, only 1:1 layout mapping works, no typo mutation)
+    AutocorrectEngine.isSpellcheckEnabled = false;
+    expect(AutocorrectEngine.fixConvertedThaiTypo('แลลว่า', originalEn: 'c]];jk'), equals('แลลว่า'));
+    expect(AutocorrectEngine.fixConvertedEnglishTypo('hellp', originalTh: '้ำสสย', forceAllow: true), equals('hellp'));
+    expect(AutocorrectEngine.checkAndCorrectLocal('สังเกตุ'), isNull);
+    expect(AutocorrectEngine.checkAndCorrectLocal('fu.0')?.correctedWord, equals('ดีใจ')); // Pure 1:1 layout switch still works!
+    AutocorrectEngine.isSpellcheckEnabled = true;
+
+    // 20f. English-impossible symbols force Thai conversion for long sentences outside the dictionary
+    const sentenceEn = "ruj;jk9voouh,yocx]'vydKi=hk";
+    expect(AutocorrectEngine.hasEnglishImpossibleChars(sentenceEn), isTrue);
+    expect(AutocorrectEngine.hasEnglishImpossibleChars('hello'), isFalse);
+    expect(AutocorrectEngine.checkAndCorrectLocal(sentenceEn)?.correctedWord, equals('พี่ว่าตอนนี้มันแปลงอักษรช้า'));
+    expect(AutocorrectEngine.checkAndCorrectLocalStrict(sentenceEn)?.correctedWord, equals('พี่ว่าตอนนี้มันแปลงอักษรช้า'));
+
+    // 20g. Valid Thai must not be flipped to gibberish English (เพราะอะไร -> griktvtwi)
+    AutocorrectEngine.checkAndCorrectAI('เพราะอะไร').then((res) {
+      expect(res, isNull);
+    });
+
     // 21. Test Thai backspace counting logic for 3 app modes (Chromium, Flutter, Native)
     int countPhysicalThaiBackspaces(String text, {String appMode = 'native'}) {
       if (text.isEmpty) return 0;

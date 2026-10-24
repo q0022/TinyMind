@@ -82,6 +82,9 @@ class AutocorrectEngine {
   // คลังคำศัพท์ภาษาอังกฤษเพิ่มเติมของผู้ใช้ (เรียนรู้จากการกู้คืนด้วย Hotkey)
   static final Set<String> userEnWords = {};
 
+  // คลังคำศัพท์ส่วนตัวทั้งหมดของผู้ใช้ (Ignore List / Personal Dictionary)
+  static final Set<String> userIgnoredWords = {};
+
   // พจนานุกรมคำสะกดผิดทั่วไป (ไทย-อังกฤษ)
   static const Map<String, String> _commonTypos = {
     // คำผิดภาษาไทยยอดนิยม
@@ -91,6 +94,7 @@ class AutocorrectEngine {
     'กฏ': 'กฎ',
     'ระชาชน': 'ประชาชน',
     'กิตติกรรมประกาศ': 'กิตติประกาศ',
+    'แลลว่า': 'แบบว่า',
     
     // คำผิดภาษาอังกฤษยอดนิยม
     'recieve': 'receive',
@@ -104,8 +108,71 @@ class AutocorrectEngine {
     'unil': 'until',
   };
 
-  static String? _getCommonTypoCorrection(String word) {
+  // คำที่มีสัญลักษณ์/ตัวเลขปนกับตัวอักษร (เช่น ; , [ ] = หรือ 9 ติดตัวอักษร) ซึ่งเป็นคำอังกฤษจริงไม่ได้
+  static bool hasEnglishImpossibleChars(String word) {
+    if (word.length < 6) return false;
+    return RegExp(r'[a-zA-Z][;\[\]=,\d]|[;\[\]=,\d][a-zA-Z]').hasMatch(word);
+  }
+
+  static bool isKnownThaiDictWord(String word) {
+    if (word.isEmpty) return false;
+    final thMapper = _mappers.whereType<ThaiMapper>().first;
+    return thMapper.isKnownOrCompoundWord(word, userIgnoredWords);
+  }
+
+  static bool isKnownEnglishDictWord(String word) {
+    if (word.isEmpty) return false;
     final lower = word.toLowerCase();
+    return _commonEnWords.contains(lower) ||
+        userEnWords.contains(lower) ||
+        userIgnoredWords.contains(lower);
+  }
+
+  static String? tryFixEnglishKeyboardTypoFromDict(String enWord, {String? originalTh, bool forceAllow = false}) {
+    if (!isSpellcheckEnabled) return null;
+    if (enWord.length < 4) return null;
+    if (isKnownEnglishDictWord(enWord)) return null;
+
+    final thMapper = _mappers.whereType<ThaiMapper>().first;
+    final String thSource = originalTh ?? thMapper.convertToTarget(enWord);
+
+    // ในโหมดอัตโนมัติ (ไม่ได้กด Hotkey บังคับ) จะแก้คำผิดปุ่มข้างเคียงเป็นภาษาอังกฤษ
+    // เฉพาะเมื่อฝั่งภาษาไทยไม่ใช่คำในคลังและสะกดผิดโครงสร้างภาษาไทยเท่านั้น (เช่น พิมพ์ ้ำสสย -> hellp -> hello)
+    if (!forceAllow) {
+      if (isKnownThaiDictWord(thSource) || thMapper.isValidPatternStrict(thSource, enWord)) {
+        return null;
+      }
+    }
+
+    final candidates = thMapper.getKeyboardNeighborEnglishCandidates(enWord);
+    for (final cand in candidates) {
+      final lowerCand = cand.toLowerCase();
+      if (_commonEnWords.contains(lowerCand) ||
+          userEnWords.contains(lowerCand) ||
+          userIgnoredWords.contains(lowerCand)) {
+        return cand;
+      }
+    }
+    return null;
+  }
+
+  static String fixConvertedEnglishTypo(String enWord, {String? originalTh, bool forceAllow = false}) {
+    if (!isSpellcheckEnabled || enWord.isEmpty) return enWord;
+    if (isKnownEnglishDictWord(enWord)) return enWord;
+    final directFixed = _getCommonTypoCorrection(enWord);
+    if (directFixed != null) return directFixed;
+    return tryFixEnglishKeyboardTypoFromDict(enWord, originalTh: originalTh, forceAllow: forceAllow) ?? enWord;
+  }
+
+  static String? _getCommonTypoCorrection(String word, {String? originalEn}) {
+    if (!isSpellcheckEnabled || word.isEmpty) return null;
+    final lower = word.toLowerCase();
+
+    // หากคำนี้อยู่ในคลังส่วนตัว (Ignore List) หรืออยู่ในคลังคำหลักอยู่แล้ว ไม่ต้องแก้ไขใดๆ
+    if (userIgnoredWords.contains(lower) || isKnownThaiDictWord(word) || isKnownEnglishDictWord(word)) {
+      return null;
+    }
+
     if (_commonTypos.containsKey(lower)) {
       final corrected = _commonTypos[lower]!;
       // Match casing of original word
@@ -114,7 +181,23 @@ class AutocorrectEngine {
       }
       return corrected;
     }
+
+    // หากเป็นคำภาษาไทยที่ไม่อยู่ในคลัง Dict ให้ตรวจหาคำที่เกิดจากกดปุ่มข้างเคียงผิด (เช่น c]];jk -> แลลว่า -> แบบว่า)
+    if (RegExp(r'[ก-์]').hasMatch(word)) {
+      final thMapper = _mappers.whereType<ThaiMapper>().first;
+      final enSource = originalEn ?? thMapper.convertFromTarget(word);
+      final neighborFixed = thMapper.tryFixKeyboardTypoFromDict(word, enSource, userIgnoredWords);
+      if (neighborFixed != null && neighborFixed != word) {
+        return neighborFixed;
+      }
+    }
+
     return null;
+  }
+
+  static String fixConvertedThaiTypo(String thWord, {String? originalEn}) {
+    if (!isSpellcheckEnabled) return thWord;
+    return _getCommonTypoCorrection(thWord, originalEn: originalEn) ?? thWord;
   }
 
   static bool _hasTargetCharacters(LanguageMapper mapper, String text) {
@@ -136,6 +219,7 @@ class AutocorrectEngine {
   static String correctionMode = 'hybrid';
   static String lastDecisionSource = 'regex';
   static bool isCodeFilterEnabled = true;
+  static bool isSpellcheckEnabled = true;
   static void Function(String original, String decision, String type)? onAiDecision;
 
   // ตัวแปรเก็บ Llama Instance
@@ -295,7 +379,7 @@ class AutocorrectEngine {
         if (_isThaiBypassWord(word)) {
           continue;
         }
-        final enFixed = _getCommonTypoCorrection(enConverted) ?? enConverted;
+        final enFixed = fixConvertedEnglishTypo(enConverted, originalTh: word);
         
         String finalEn = enFixed;
         for (int len = 1; len <= enFixed.length ~/ 2; len++) {
@@ -305,7 +389,7 @@ class AutocorrectEngine {
             if (_commonEnWords.contains(sub.toLowerCase()) || 
                 userEnWords.contains(sub.toLowerCase()) ||
                 isValidEnglishWordPattern(sub)) {
-              finalEn = sub;
+              finalEn = fixConvertedEnglishTypo(sub, originalTh: word);
               break;
             }
           }
@@ -331,14 +415,21 @@ class AutocorrectEngine {
       if (_hasTargetCharacters(mapper, word)) continue;
       final thConverted = mapper.convertToTarget(word);
       if (thConverted != word) {
-        final thFixed = _getCommonTypoCorrection(thConverted) ?? thConverted;
-        if (mapper.isCommonWord(thFixed) || (mapper.languageCode != 'th' && mapper.isValidPattern(thFixed))) {
+        final thFixed = _getCommonTypoCorrection(thConverted, originalEn: word) ?? thConverted;
+        final bool isKnownTh = mapper is ThaiMapper
+            ? mapper.isKnownOrCompoundWord(thFixed, userIgnoredWords)
+            : mapper.isCommonWord(thFixed);
+        final bool symbolForcedTh = mapper is ThaiMapper &&
+            hasEnglishImpossibleChars(word) &&
+            !RegExp(r'[เแโใไ]$').hasMatch(thFixed) &&
+            mapper.isValidPatternStrict(thFixed, word);
+        if (isKnownTh || symbolForcedTh || (mapper.languageCode != 'th' && mapper.isValidPattern(thFixed))) {
           // ป้องกันการแปลงคำอังกฤษล้วนที่มีความหมายหรือมีรูปแบบปกติอยู่แล้ว
           if (RegExp(r"^[a-zA-Z\d'-]+$").hasMatch(word)) {
             if (_commonEnWords.contains(word.toLowerCase()) || userEnWords.contains(word.toLowerCase())) {
               continue;
             }
-            if (!mapper.isCommonWord(thFixed) && word.length >= 4) {
+            if (!isKnownTh && word.length >= 4) {
               // ผ่อนปรนหากคำภาษาไทยค่อนข้างยาว (เช่น >= 8 ตัวอักษร) และอินพุตอังกฤษไม่ใช่คำอังกฤษยอดนิยม
               final bool isLongThaiSentence = thFixed.length >= 8 && !isCommonEnglishWord(word);
               if (!isLongThaiSentence) {
@@ -429,11 +520,11 @@ class AutocorrectEngine {
         if (_isThaiBypassWord(word)) {
           continue;
         }
-        final enFixed = _getCommonTypoCorrection(enConverted) ?? enConverted;
+        final enFixed = fixConvertedEnglishTypo(enConverted, originalTh: word);
         
         String finalEn = enFixed;
         if (enFixed.length >= 3 && enFixed[0].toLowerCase() == enFixed[1].toLowerCase()) {
-          final sub = enFixed.substring(1);
+          final sub = fixConvertedEnglishTypo(enFixed.substring(1), originalTh: word);
           if (_commonEnWords.contains(sub.toLowerCase()) || 
               userEnWords.contains(sub.toLowerCase())) {
             finalEn = sub;
@@ -459,14 +550,21 @@ class AutocorrectEngine {
       if (_hasTargetCharacters(mapper, word)) continue;
       final thConverted = mapper.convertToTarget(word);
       if (thConverted != word) {
-        final thFixed = _getCommonTypoCorrection(thConverted) ?? thConverted;
-        if (mapper.isCommonWord(thFixed) || (mapper.languageCode != 'th' && mapper.isValidPatternStrict(thFixed, word))) {
+        final thFixed = _getCommonTypoCorrection(thConverted, originalEn: word) ?? thConverted;
+        final bool isKnownTh = mapper is ThaiMapper
+            ? mapper.isKnownOrCompoundWord(thFixed, userIgnoredWords)
+            : mapper.isCommonWord(thFixed);
+        final bool symbolForcedTh = mapper is ThaiMapper &&
+            hasEnglishImpossibleChars(word) &&
+            !RegExp(r'[เแโใไ]$').hasMatch(thFixed) &&
+            mapper.isValidPatternStrict(thFixed, word);
+        if (isKnownTh || symbolForcedTh || (mapper.languageCode != 'th' && mapper.isValidPatternStrict(thFixed, word))) {
           // ป้องกันการแปลงคำอังกฤษล้วนที่มีความหมายอยู่แล้ว
           if (RegExp(r"^[a-zA-Z\d'-]+$").hasMatch(word)) {
             if (_commonEnWords.contains(word.toLowerCase()) || userEnWords.contains(word.toLowerCase())) {
               continue;
             }
-            if (!mapper.isCommonWord(thFixed) && word.length >= 4) {
+            if (!isKnownTh && word.length >= 4) {
               // ผ่อนปรนหากคำภาษาไทยค่อนข้างยาว (เช่น >= 8 ตัวอักษร) และอินพุตอังกฤษไม่ใช่คำอังกฤษยอดนิยม
               final bool isLongThaiSentence = thFixed.length >= 8 && !isCommonEnglishWord(word);
               if (!isLongThaiSentence) {
@@ -730,15 +828,26 @@ $exampleTarget<|im_end|>
 
       // 2. หากคำที่ได้แปลงเป็นภาษาอังกฤษ (จากอินพุตภาษาไทย)
       if (isThaiInput) {
-        String finalEn = converted;
+        String finalEn = fixConvertedEnglishTypo(converted, originalTh: sentence);
         for (int len = 1; len <= converted.length ~/ 2; len++) {
           final prefix = converted.substring(0, len);
           final sub = converted.substring(len);
           if (sub.startsWith(prefix)) {
             if (isCommonEnglishWord(sub) || isValidEnglishWordPattern(sub)) {
-              finalEn = sub;
+              finalEn = fixConvertedEnglishTypo(sub, originalTh: sentence);
               break;
             }
+          }
+        }
+
+        // ป้องกันการสลับคำไทยที่ถูกต้องเป็นอังกฤษขยะ (เช่น เพราะอะไร -> griktvtwi)
+        // อนุญาตสลับเป็นอังกฤษเฉพาะเมื่อได้คำอังกฤษจริงในพจนานุกรม หรือคำไทยไม่ถูกโครงสร้าง
+        if (!isCommonEnglishWord(finalEn)) {
+          final thMapperGuard = _mappers.whereType<ThaiMapper>().first;
+          if (thMapperGuard.isKnownOrCompoundWord(sentence, userIgnoredWords) ||
+              thMapperGuard.isValidPatternStrict(sentence, finalEn)) {
+            AppLogger.log("TinyMind Guard: Thai '$sentence' is valid and English '$finalEn' is not a dictionary word. Keeping Thai.");
+            return null;
           }
         }
 
@@ -758,10 +867,10 @@ $exampleTarget<|im_end|>
           // ถ้าเป็นรูปแบบคำภาษาอังกฤษแต่ไม่ใช่คำใน Dic -> ส่งไปถาม AI
           if (isValidEnglishWordPattern(finalEn)) {
             final String? finalChoice = await identifyCorrectWordAI(finalEn, sentence);
-            if (finalChoice == finalEn) {
+            if (finalChoice != null && !RegExp(r'[ก-์]').hasMatch(finalChoice)) {
               lastDecisionSource = 'ai';
-              AppLogger.log("TinyMind AI Model (Alibaba Qwen): Confirmed English selection '$finalEn' over Thai '$sentence'");
-              return finalEn;
+              AppLogger.log("TinyMind AI Model (Alibaba Qwen): Confirmed English selection '$finalChoice' over Thai '$sentence'");
+              return finalChoice;
             }
           }
         }
@@ -771,21 +880,22 @@ $exampleTarget<|im_end|>
       }
 
       // 3. หากคำที่ได้แปลงเป็นภาษาไทย (จากอินพุตอังกฤษ)
-      final thMapper = _mappers.firstWhere((m) => m.languageCode == 'th');
-      if (thMapper.isCommonWord(converted)) {
-        AppLogger.log("TinyMind Heuristic (Regex): Thai layout conversion bypass AI for common word '$converted'.");
+      final thMapper = _mappers.whereType<ThaiMapper>().first;
+      final String thFixed = _getCommonTypoCorrection(converted, originalEn: sentence) ?? converted;
+      if (thMapper.isKnownOrCompoundWord(thFixed, userIgnoredWords)) {
+        AppLogger.log("TinyMind Heuristic (Regex): Thai layout conversion bypass AI for known/dict word '$thFixed'.");
         lastDecisionSource = 'regex';
-        return converted;
+        return thFixed;
       }
 
       // 4. ถ้าโครงสร้างคำไทยยังก้ำกึ่ง ส่งไปเปรียบเทียบใน identifyCorrectWordAI (เป็น Layout Classifier 3 ตัวเลือก)
-      final String? finalChoice = await identifyCorrectWordAI(sentence, converted);
-      if (finalChoice == converted) {
+      final String? finalChoice = await identifyCorrectWordAI(sentence, thFixed);
+      if (finalChoice != null && RegExp(r'[ก-์]').hasMatch(finalChoice)) {
         lastDecisionSource = 'ai';
-        AppLogger.log("TinyMind AI Model (Alibaba Qwen): Confirmed Thai selection '$converted' over English '$sentence'");
-        return converted;
+        AppLogger.log("TinyMind AI Model (Alibaba Qwen): Confirmed Thai selection '$finalChoice' over English '$sentence'");
+        return finalChoice;
       } else {
-        AppLogger.log("TinyMind AI Model (Alibaba Qwen): Rejected Thai spelling '$converted' in favor of English '$sentence'");
+        AppLogger.log("TinyMind AI Model (Alibaba Qwen): Rejected Thai spelling '$thFixed' in favor of English '$sentence'");
         return null;
       }
     } catch (e) {
@@ -803,7 +913,12 @@ $exampleTarget<|im_end|>
       return null;
     }
 
-    final String lowerEn = wordEn.toLowerCase();
+    final thMapper = _mappers.whereType<ThaiMapper>().first;
+
+    // หากคำไม่อยู่ในคลัง Dict ให้ลองตรวจแก้คำผิดจากปุ่มข้างเคียงก่อน (เช่น c]];jk -> แลลว่า -> แบบว่า หรือ ้ำสสย -> hellp -> hello)
+    final String effectiveWordEn = fixConvertedEnglishTypo(wordEn, originalTh: wordTh);
+    final String effectiveWordTh = _getCommonTypoCorrection(wordTh, originalEn: wordEn) ?? wordTh;
+    final String lowerEn = effectiveWordEn.toLowerCase();
     
     // 1. ตรวจสอบความถูกต้องของคำอังกฤษ (Heuristics)
     bool isEnValid = true;
@@ -829,7 +944,7 @@ $exampleTarget<|im_end|>
       // เพื่อป้องกันคำคีย์บอร์ดขยะที่กด Shift (เช่น oujxyPs ที่มี P พิมพ์ใหญ่ปนมากลางคำ)
       final bool isCommonEn = _commonEnWords.contains(lowerEn) || userEnWords.contains(lowerEn);
       if (isEnValid && !isCommonEn) {
-        if (!isValidEnglishWordPattern(wordEn)) {
+        if (!isValidEnglishWordPattern(effectiveWordEn)) {
           isEnValid = false;
         }
       }
@@ -837,39 +952,49 @@ $exampleTarget<|im_end|>
 
     // 2. ตรวจสอบความถูกต้องของคำไทย (ใช้เกณฑ์เข้มงวดเพื่อความปลอดภัยสูงสุดในการคัดกรอง)
     bool isThValid = false;
-    final thMapper = _mappers.firstWhere((m) => m.languageCode == 'th');
-    if (wordTh.isNotEmpty) {
-      isThValid = thMapper.isValidPatternStrict(wordTh, wordEn);
+    if (effectiveWordTh.isNotEmpty) {
+      isThValid = thMapper.isValidPatternStrict(effectiveWordTh, wordEn);
     }
 
     // 3. กรองด้วยระบบ Heuristics 3 ชั้น เพื่อความรวดเร็วและปลอดภัยก่อนเรียก AI
     final bool isCommonEn = _commonEnWords.contains(lowerEn) || userEnWords.contains(lowerEn);
-    final bool isCommonTh = thMapper.isCommonWord(wordTh);
+    final bool isCommonTh = thMapper.isKnownOrCompoundWord(effectiveWordTh, userIgnoredWords);
 
     // [RULE 1] ป้องกันคำขยะฝั่งอังกฤษ (เช่น 9i;0l หรือ mflv[) และยืนยันคำไทยที่สะกดถูกต้อง
     // ในโหมด AI (correctionMode == 'ai') เราจะไม่ตัดสิทธิ์คำอังกฤษเพื่อให้ AI เป็นผู้พิจารณาโดยตรง
     if (correctionMode != 'ai' && !isEnValid && isThValid && isCommonTh) {
-      AppLogger.log("TinyMind Heuristic [RULE 1] (Regex): English '$wordEn' is invalid, selecting Thai '$wordTh' directly.");
+      AppLogger.log("TinyMind Heuristic [RULE 1] (Regex): English '$effectiveWordEn' is invalid, selecting Thai '$effectiveWordTh' directly.");
       lastDecisionSource = 'regex';
-      onAiDecision?.call(wordEn, 'THA ($wordTh)', 'Regex');
-      return wordTh;
+      onAiDecision?.call(wordEn, 'THA ($effectiveWordTh)', 'Regex');
+      return effectiveWordTh;
+    }
+
+    // [RULE 1b] ฝั่งอังกฤษมีสัญลักษณ์/ตัวเลขปนที่เป็นอังกฤษไม่ได้ และฝั่งไทยสะกดถูกโครงสร้าง -> เลือกไทยทันทีโดยไม่เรียก AI
+    if (correctionMode != 'ai' &&
+        hasEnglishImpossibleChars(wordEn) &&
+        isThValid &&
+        !RegExp(r'[เแโใไ]$').hasMatch(effectiveWordTh)) {
+      AppLogger.log("TinyMind Heuristic [RULE 1b] (Regex): English '$effectiveWordEn' has impossible symbols, selecting valid Thai '$effectiveWordTh' directly.");
+      lastDecisionSource = 'regex';
+      onAiDecision?.call(wordEn, 'THA ($effectiveWordTh)', 'Regex');
+      return effectiveWordTh;
     }
 
     // [RULE 2] การสลับเป็นอังกฤษทันทีเมื่อคำไทยสะกดผิดโครงสร้างธรรมชาติอย่างชัดเจน
     // ในโหมด AI (correctionMode == 'ai') เราจะไม่ตัดสิทธิ์คำไทยที่สะกดไม่สมบูรณ์ เพื่อปล่อยให้ AI ได้ตัดสินใจคำสะกดค้าง
     if (correctionMode != 'ai' && isEnValid && !isThValid) {
-      AppLogger.log("TinyMind Heuristic [RULE 2 - Invalid Thai] (Regex): Selecting English '$wordEn' directly.");
+      AppLogger.log("TinyMind Heuristic [RULE 2 - Invalid Thai] (Regex): Selecting English '$effectiveWordEn' directly.");
       lastDecisionSource = 'regex';
-      onAiDecision?.call(wordEn, 'ENG ($wordEn)', 'Regex');
-      return wordEn;
+      onAiDecision?.call(wordEn, 'ENG ($effectiveWordEn)', 'Regex');
+      return effectiveWordEn;
     }
 
-    if (correctionMode != 'ai' && isEnValid && !thMapper.isValidPatternStrict(wordTh, '')) {
+    if (correctionMode != 'ai' && isEnValid && !thMapper.isValidPatternStrict(effectiveWordTh, '')) {
       if (isCommonEn || lowerEn.length < 6) {
-        AppLogger.log("TinyMind Heuristic [RULE 2 - Strict Thai Failure] (Regex): Selecting English '$wordEn' directly.");
+        AppLogger.log("TinyMind Heuristic [RULE 2 - Strict Thai Failure] (Regex): Selecting English '$effectiveWordEn' directly.");
         lastDecisionSource = 'regex';
-        onAiDecision?.call(wordEn, 'ENG ($wordEn)', 'Regex');
-        return wordEn;
+        onAiDecision?.call(wordEn, 'ENG ($effectiveWordEn)', 'Regex');
+        return effectiveWordEn;
       }
     }
 
@@ -877,17 +1002,17 @@ $exampleTarget<|im_end|>
     // ในโหมด AI (correctionMode == 'ai') เราจะไม่ใช้กฎนี้ในการตัดสิทธิ์
     if (correctionMode != 'ai' && isEnValid && isThValid) {
       if (!isCommonEn && isCommonTh) {
-        AppLogger.log("TinyMind Heuristic [RULE 3a] (Regex): English '$wordEn' is not in Dict, but Thai '$wordTh' is common. Choosing Thai.");
+        AppLogger.log("TinyMind Heuristic [RULE 3a] (Regex): English '$effectiveWordEn' is not in Dict, but Thai '$effectiveWordTh' is common. Choosing Thai.");
         lastDecisionSource = 'regex';
-        onAiDecision?.call(wordEn, 'THA ($wordTh)', 'Regex');
-        return wordTh;
+        onAiDecision?.call(wordEn, 'THA ($effectiveWordTh)', 'Regex');
+        return effectiveWordTh;
       }
     }
 
     // 4. ถ้าไม่ถูกต้องทั้งคู่ -> หากมีสัญลักษณ์ QWERTY คีย์บอร์ดผสมและคำยาวเกิน 4 ตัว ให้ส่งให้ AI ช่วยวิเคราะห์
     if (correctionMode != 'ai' && !isEnValid && !isThValid) {
       if (wordEn.length < 4 || _llama == null) {
-        AppLogger.log("TinyMind Heuristic: Both words are invalid (En='$wordEn', Th='$wordTh'). Wait for more input.");
+        AppLogger.log("TinyMind Heuristic: Both words are invalid (En='$effectiveWordEn', Th='$effectiveWordTh'). Wait for more input.");
         onAiDecision?.call(wordEn, 'NONE', 'Regex');
         return null;
       }
@@ -901,7 +1026,7 @@ $exampleTarget<|im_end|>
       return null;
     }
 
-    // 6. ถ้าผ่าน Heuristics 3 ชั้นมาได้ ค่อยส่งให้ AI ตัดสินใจ (Qwen 1.5B/1.7B)
+    // 6. ถ้าผ่าน Heuristics 3 ชั้นมาได้ ค่อยส่งให้ AI ตัดสินใจพร้อมตรวจแก้คำผิดใน Prompt เดียว (Qwen 1.5B/3B)
     if (_llama == null) {
       AppLogger.log("TinyMind AI: Model is not loaded yet.");
       return null;
@@ -910,38 +1035,74 @@ $exampleTarget<|im_end|>
     try {
       _llama!.clear();
 
-      final prompt = """<|im_start|>system
-You are a strict keyboard layout classifier.
-Look at the input and identify which side is a REAL, MEANINGFUL word.
+      final List<String> thNeighbors = (!isSpellcheckEnabled || isCommonTh)
+          ? const []
+          : thMapper.getKeyboardNeighborThaiCandidates(wordEn);
+      final String thNeighborHint = thNeighbors.isNotEmpty
+          ? '\nThai Adjacent-Key Candidates: ${thNeighbors.take(6).join(", ")}'
+          : '';
 
-CRITICAL RULES:
-1. Meaningful English word (e.g., "code", "hello") -> ENG
-2. Meaningful Thai word (e.g., "คอมพิวเตอร์", "ออกมา") -> THA
+      final List<String> enNeighbors = (!isSpellcheckEnabled || isCommonEn || isThValid)
+          ? const []
+          : thMapper
+              .getKeyboardNeighborEnglishCandidates(wordEn)
+              .where((c) => isKnownEnglishDictWord(c))
+              .toList();
+      final String enNeighborHint = enNeighbors.isNotEmpty
+          ? '\nEnglish Adjacent-Key Candidates: ${enNeighbors.take(6).join(", ")}'
+          : '';
+
+      final prompt = """<|im_start|>system
+You are a strict keyboard layout classifier and typo corrector.
+Look at the input and identify which side is a REAL, MEANINGFUL word:
+1. Meaningful English word:
+   - If the English word is already spelled correctly (e.g., "code", "hello") -> ENG
+   - If the English word has a keyboard typo (e.g., "hellp" instead of "hello", "tesr" instead of "test") -> ENG: <corrected_english_word>
+2. Meaningful Thai word:
+   - If the Thai word is already spelled correctly (e.g., "คอมพิวเตอร์", "ออกมา", "แบบละ") -> THA
+   - If the Thai word has a keyboard typo (e.g., "แลลว่า" instead of "แบบว่า", "สังเกตุ" instead of "สังเกต") -> THA: <corrected_thai_word>
 3. Gibberish / Random keys on both sides (e.g., "vvd,k", "qwxzcv", "ๆไผปแฮ") -> NONE
 
-Response strictly with only one word: ENG, THA, or NONE. No explanation.
+Response strictly in one line (ENG, ENG: <word>, THA, THA: <word>, or NONE). No explanation.
 <|im_end|>
 <|im_start|>user
-Candidates -> English: "$wordEn", Thai: "$wordTh"<|im_end|>
+Candidates -> English: "c[[]t", Thai: "แบบละ"<|im_end|>
+<|im_start|>assistant
+THA<|im_end|>
+<|im_start|>user
+Candidates -> English: "c]];jk", Thai: "แลลว่า"
+Thai Adjacent-Key Candidates: แบบว่า<|im_end|>
+<|im_start|>assistant
+THA: แบบว่า<|im_end|>
+<|im_start|>user
+Candidates -> English: "hellp", Thai: "้ำสสย"
+English Adjacent-Key Candidates: hello<|im_end|>
+<|im_start|>assistant
+ENG: hello<|im_end|>
+<|im_start|>user
+Candidates -> English: "$effectiveWordEn", Thai: "$effectiveWordTh"$enNeighborHint$thNeighborHint<|im_end|>
 <|im_start|>assistant
 """;
 
       _llama!.setPrompt(prompt);
       
-      final output = await _llama!.generateCompleteText(maxTokens: 5);
-      final fullOutput = output.trim();
+      final output = await _llama!.generateCompleteText(maxTokens: 15);
+      final fullOutput = _sanitizeAIResult(output);
       
-      // Parse last line
+      // Parse last non-empty line
       final lines = fullOutput.split('\n');
-      String lastLine = '';
+      String rawLastLine = '';
       for (int i = lines.length - 1; i >= 0; i--) {
         if (lines[i].trim().isNotEmpty) {
-          lastLine = lines[i].trim().toUpperCase();
+          rawLastLine = lines[i].trim();
           break;
         }
       }
+      final String lastLine = rawLastLine.toUpperCase();
       
-      bool isThaiChosen = lastLine.contains("THA") || lastLine.contains("RESULT: THA");
+      bool isThaiChosen = lastLine.contains("THA") ||
+          lastLine.contains("RESULT: THA") ||
+          RegExp(r'[ก-์]').hasMatch(rawLastLine);
       bool isEnglishChosen = lastLine.contains("ENG") || lastLine.contains("RESULT: ENG");
       
       if (!isThaiChosen && !isEnglishChosen) {
@@ -951,28 +1112,87 @@ Candidates -> English: "$wordEn", Thai: "$wordTh"<|im_end|>
       }
 
       if (isThaiChosen) {
-        if (!isThValid) {
-          AppLogger.log("TinyMind AI Safe Guard: Rejected Thai selection '$wordTh' because Thai spelling is invalid.");
+        String finalThaiWord = effectiveWordTh;
+
+        // ตรวจสอบว่า AI ได้ส่งคำไทยที่แก้คำผิดกลับมาในบรรทัดเดียวกันหรือไม่ (เช่น "THA: แบบว่า")
+        final thaiMatch = RegExp(r'[ก-์.]+').firstMatch(rawLastLine);
+        if (isSpellcheckEnabled && !isCommonTh && thaiMatch != null) {
+          final String aiCandidate = thaiMatch.group(0)!;
+          if (aiCandidate.isNotEmpty &&
+              aiCandidate != effectiveWordTh &&
+              !RegExp(r'[เแโใไ]$').hasMatch(aiCandidate) &&
+              thMapper.isValidPatternStrict(aiCandidate, '') &&
+              thMapper.isKnownOrCompoundWord(aiCandidate, const {}) &&
+              (aiCandidate.length - effectiveWordTh.length).abs() <= 1 &&
+              _levenshteinDistance(effectiveWordTh, aiCandidate) <= 2) {
+            AppLogger.log("TinyMind AI Spellcheck (Unified Prompt): Corrected '$effectiveWordTh' -> '$aiCandidate'");
+            finalThaiWord = aiCandidate;
+          }
+        }
+
+        if (!thMapper.isValidPatternStrict(finalThaiWord, wordEn)) {
+          AppLogger.log("TinyMind AI Safe Guard: Rejected Thai selection '$finalThaiWord' because Thai spelling is invalid.");
           onAiDecision?.call(wordEn, 'NONE (Invalid Thai Safeguard)', 'Local AI');
           return null;
         }
         lastDecisionSource = 'ai';
-        AppLogger.log("TinyMind AI Model (Alibaba Qwen): Selected Thai '$wordTh' (AI response: $lastLine)");
-        onAiDecision?.call(wordEn, 'THA ($wordTh)', 'Local AI');
-        return wordTh;
+        AppLogger.log("TinyMind AI Model (Alibaba Qwen): Selected Thai '$finalThaiWord' (AI response: $rawLastLine)");
+        onAiDecision?.call(wordEn, 'THA ($finalThaiWord)', 'Local AI');
+        return finalThaiWord;
       } else if (isEnglishChosen) {
+        String finalEnWord = effectiveWordEn;
+
+        // ตรวจสอบว่า AI ได้ส่งคำอังกฤษที่แก้คำผิดกลับมาในบรรทัดเดียวกันหรือไม่ (เช่น "ENG: hello")
+        final enMatch = RegExp(r'ENG\s*:\s*([a-zA-Z]+)', caseSensitive: false).firstMatch(rawLastLine);
+        if (isSpellcheckEnabled && !isCommonEn && enMatch != null) {
+          final String aiEnCandidate = enMatch.group(1)!;
+          if (aiEnCandidate.isNotEmpty &&
+              aiEnCandidate.toLowerCase() != effectiveWordEn.toLowerCase() &&
+              isValidEnglishWordPattern(aiEnCandidate) &&
+              isKnownEnglishDictWord(aiEnCandidate) &&
+              (aiEnCandidate.length - effectiveWordEn.length).abs() <= 1 &&
+              _levenshteinDistance(effectiveWordEn.toLowerCase(), aiEnCandidate.toLowerCase()) <= 2) {
+            AppLogger.log("TinyMind AI Spellcheck (Unified Prompt): Corrected English '$effectiveWordEn' -> '$aiEnCandidate'");
+            finalEnWord = aiEnCandidate;
+          }
+        }
+
         lastDecisionSource = 'ai';
-        AppLogger.log("TinyMind AI Model (Alibaba Qwen): Selected English '$wordEn' (AI response: $lastLine)");
-        onAiDecision?.call(wordEn, 'ENG ($wordEn)', 'Local AI');
-        return wordEn;
+        AppLogger.log("TinyMind AI Model (Alibaba Qwen): Selected English '$finalEnWord' (AI response: $rawLastLine)");
+        onAiDecision?.call(wordEn, 'ENG ($finalEnWord)', 'Local AI');
+        return finalEnWord;
       } else {
-        AppLogger.log("TinyMind AI Model (Alibaba Qwen): Selected NONE or invalid response (AI response: $lastLine)");
-        onAiDecision?.call(wordEn, 'NONE ($lastLine)', 'Local AI');
+        AppLogger.log("TinyMind AI Model (Alibaba Qwen): Selected NONE or invalid response (AI response: $rawLastLine)");
+        onAiDecision?.call(wordEn, 'NONE ($rawLastLine)', 'Local AI');
       }
     } catch (e) {
       AppLogger.log("TinyMind AI identifyCorrectWordAI Error: $e");
     }
     onAiDecision?.call(wordEn, 'NONE', 'Local AI');
     return null;
+  }
+
+  static int _levenshteinDistance(String s, String t) {
+    if (s == t) return 0;
+    if (s.isEmpty) return t.length;
+    if (t.isEmpty) return s.length;
+
+    List<int> v0 = List<int>.generate(t.length + 1, (i) => i);
+    List<int> v1 = List<int>.filled(t.length + 1, 0);
+
+    for (int i = 0; i < s.length; i++) {
+      v1[0] = i + 1;
+      for (int j = 0; j < t.length; j++) {
+        final int cost = (s[i] == t[j]) ? 0 : 1;
+        int minVal = v1[j] + 1;
+        if (v0[j + 1] + 1 < minVal) minVal = v0[j + 1] + 1;
+        if (v0[j] + cost < minVal) minVal = v0[j] + cost;
+        v1[j + 1] = minVal;
+      }
+      for (int j = 0; j <= t.length; j++) {
+        v0[j] = v1[j];
+      }
+    }
+    return v1[t.length];
   }
 }
