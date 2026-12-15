@@ -51,3 +51,9 @@ assets/models/
 # Release builds packaged
 TinyMind-macOS.dmg
 TinyMind-macOS.zip
+
+# Local agent customizations & knowledge graph
+.agents/rules/
+.agents/skills/
+.agents/workflows/
+graphify-out/
