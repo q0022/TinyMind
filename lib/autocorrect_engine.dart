@@ -484,6 +484,52 @@ class AutocorrectEngine {
     return true;
   }
 
+  /// ตรวจสอบว่าคำศัพท์ปลอดภัยสำหรับการบันทึกลงคลังคำศัพท์อัตโนมัติ (Auto-Learn) หรือไม่
+  /// ป้องกันไม่ให้คำไทยที่พิมพ์ผิดแป้นอังกฤษ (เช่น mewfh, dhwfh, g0med) หรืออักขระไทยซ้อนผิดรูป
+  /// หลุดเข้าไปใน userEnWords / ignoredWords
+  static bool isSafeWordToAutoLearn(String word) {
+    final trimmed = word.trim();
+    if (trimmed.length < 2) return false;
+
+    final lower = trimmed.toLowerCase();
+    final bool hasThai = RegExp(r'[ก-๙]').hasMatch(trimmed);
+    final bool isPureAsciiWord = RegExp(r'^[a-zA-Z0-9]+$').hasMatch(trimmed);
+
+    if (isPureAsciiWord) {
+      // 1. ปฏิเสธคำที่มีตัวเลขแทรกอยู่กลางตัวอักษรแบบพิมพ์แป้นไทยผิดภาษา (เช่น g0med = เจนก, o8ely = นิสัย, g0o98 = เจนตค)
+      if (RegExp(r'^[a-z]+[0-9]+[a-z]').hasMatch(lower)) {
+        return false;
+      }
+      // 2. หากไม่ใช่คำอังกฤษมาตรฐาน แต่แปลงเป็นแป้นไทยแล้วเป็นคำไทยหรือวลีไทยที่ถูกต้องชัดเจน (เช่น mewfh=ทำได้, dhwfh=ก็ได้, sohkouhot=หน้านี้นะ)
+      if (!_commonEnWords.contains(lower)) {
+        final thaiMapper = ThaiMapper();
+        final asThai = thaiMapper.convertToTarget(trimmed);
+        final bool hasConsonantSoup = RegExp(r'[ก-ฮ]{4,}').hasMatch(asThai);
+        final bool endsWithNa = asThai.endsWith('นะ') && asThai.length >= 4 && trimmed.length >= 4;
+        final asThaiNoNa = endsWithNa ? asThai.substring(0, asThai.length - 2) : asThai;
+        final trimmedNoNa = endsWithNa ? trimmed.substring(0, trimmed.length - 2) : trimmed;
+        if (thaiMapper.isCommonWord(asThai) ||
+            thaiMapper.isKnownOrCompoundWord(asThai, const {}) ||
+            (!hasConsonantSoup && trimmed.length >= 4 && thaiMapper.isValidPatternStrict(asThai, trimmed)) ||
+            (!hasConsonantSoup && endsWithNa && trimmedNoNa.length >= 4 && thaiMapper.isValidPatternStrict(asThaiNoNa, trimmedNoNa))) {
+          return false;
+        }
+      }
+      return isValidEnglishWordPattern(trimmed);
+    }
+
+    if (hasThai) {
+      // 3. ปฏิเสธคำไทยที่มีโครงสร้างสระ/วรรณยุกต์ผิดกฎภาษาไทย (เช่น รึะำพแนึำแะรนึ จากการพิมพ์อังกฤษบนแป้นไทย)
+      final thaiMapper = ThaiMapper();
+      if (!thaiMapper.isValidPattern(trimmed)) {
+        return false;
+      }
+      return true;
+    }
+
+    return true;
+  }
+
   // ฟังก์ชันวิเคราะห์การแก้ไขคำผิดระดับคำเดี่ยวแบบเข้มงวดเป็นพิเศษ (สำหรับ Continuous Switch)
   static CorrectionResult? checkAndCorrectLocalStrict(String word) {
     lastDecisionSource = 'regex';

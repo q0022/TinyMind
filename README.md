@@ -11,6 +11,7 @@
 - **CJK Keyboard Layout Support** – Includes layout-swapping mappers for Korean (Dubeolsik), Japanese (JIS Kana), and Chinese (Pinyin validation) in addition to English/Thai layout correction.
 - **Modular Slash Commands** – Type `/t <text>` or `/translate <text>` to translate text instantly between English and Thai on-the-fly.
 - **Deferred buffer clearing** – Allows hot‑key‑triggered correction immediately after a space or enter.
+- **Smart Deferred Dictionary Learning & Safety Guard** – Postpones saving swapped or hotkey-converted words into your personal dictionary until the word is completed (`Space` + next character or `Enter`). Pressing `Backspace`, arrow/navigation keys, or undo immediately cancels learning so typos and partial words are never memorized. Built-in safety validation also blocks wrong-layout gibberish (such as Thai typed on an English keyboard or malformed Thai vowel stacks) from polluting your user dictionary.
 - **Fast, low‑memory footprint** – Efficient memory usage (~1.04 GiB of GPU VRAM for Qwen 2.5 1.5B).
 - **Easy hot‑key configuration** – Customize hot‑keys via the macOS menu bar.
 - **Open‑source** – Fully available on GitHub, ready for you to fork or contribute.
@@ -51,6 +52,7 @@ Pre‑built release binaries are available as **.dmg** and **.zip** files. Downl
 - Press your configured hot‑key (default: `⌥` + `Space`) to accept the suggestion.
 - **Translate On-The-Fly**: Type `/t <text>` or `/translate <text>` and press `Enter` to translate between English and Thai. The command prefix and text will be replaced instantly with the translated string.
 - The **deferred buffer clear** ensures that a space does **not** clear the buffer until the first character of the next word is typed, preserving hot‑key responsiveness.
+- **Safe Auto-Learning**: Words corrected automatically or via hot-key are only added to your personal dictionary once you finish typing the word without pressing `Backspace` or navigating away, keeping your dictionary clean from accidental typos.
 
 ---
 

@@ -346,6 +346,51 @@ void main() {
     expect(countPhysicalThaiBackspaces('อำพหณนย', appMode: 'native'), equals(8));
     expect(countPhysicalThaiBackspaces('รืหะพีแะ', appMode: 'native'), equals(6));
   });
+
+  test('Auto-learn dictionary guard rejects wrong-layout gibberish and allows valid tech/Thai words', () {
+    const blockedWords = [
+      'g0med',
+      'g0mei',
+      'o8ely',
+      'gm8io',
+      'g0o98',
+      'mewfh',
+      'dhwfh',
+      'medki',
+      'sohkouhot',
+      'waouhot',
+      'รึะำพแนึำแะรนึ',
+    ];
+    for (final w in blockedWords) {
+      expect(
+        AutocorrectEngine.isSafeWordToAutoLearn(w),
+        isFalse,
+        reason: "Expected '$w' to be rejected from auto-learn dictionary",
+      );
+    }
+
+    const allowedWords = [
+      'nex',
+      'dgx',
+      'mlx',
+      'lora',
+      'dspark',
+      'q0022',
+      'sisa2',
+      'nvfp4',
+      'dflash2',
+      'tinymind',
+      'antigravity',
+      'เห็นด้วยจ้า',
+    ];
+    for (final w in allowedWords) {
+      expect(
+        AutocorrectEngine.isSafeWordToAutoLearn(w),
+        isTrue,
+        reason: "Expected '$w' to be allowed in auto-learn dictionary",
+      );
+    }
+  });
 }
 
 

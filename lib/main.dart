@@ -158,6 +158,8 @@ class _MainDashboardState extends State<MainDashboard> with WindowListener {
   bool _isLayoutDecidedForCurrentWord = false;
   int _lastCheckedLen = 0;
   bool _continuousSwitchStopped = false;
+  bool _currentWordWasSwapped = false;
+  String? _pendingLearnedWord;
   String _hotkeyModifier = 'Shift';
   String _hotkeyKey = 'Backspace';
   bool _useCustomHotkey = false;
@@ -1153,18 +1155,22 @@ class _MainDashboardState extends State<MainDashboard> with WindowListener {
 
   // --- Logic หลักการดักปุ่มพิมพ์ ---
 
+  void _commitPendingLearnedWord() {
+    if (_pendingLearnedWord != null) {
+      final pureWord = _pendingLearnedWord!
+          .trim()
+          .replaceAll(RegExp(r'[.,!?;:\-_()\[\]{}]+$'), '');
+      _pendingLearnedWord = null;
+      if (pureWord.length >= 2) {
+        _addWordToIgnoreList(pureWord);
+      }
+    }
+  }
+
   void _handleKeyPress(String char, {String layout = 'en'}) {
     AppLogger.log("Dart: _handleKeyPress received: '$char' (Layout: $layout)");
     ComparisonLogger.recordRawKey(char);
     ComparisonLogger.recordOutputNormal(char);
-
-    // หากยอมรับคำแนะนำสะกดคือก่อนหน้านี้ (ไม่ได้กดสลับกลับ) ให้เอาคำนั้นใส่ Dictionary อัตโนมัติ
-    if (_canUndo && _lastReplacement != null) {
-      final corrected = _lastReplacement!['corrected']!;
-      final trimmed = corrected.trim();
-      final pureWord = trimmed.replaceAll(RegExp(r'[.,!?;:\-_()\[\]{}]+$'), '');
-      _addWordToIgnoreList(pureWord);
-    }
 
     _canUndo = false; // Invalidate undo on keypress
 
@@ -1178,6 +1184,12 @@ class _MainDashboardState extends State<MainDashboard> with WindowListener {
     // 1. ถ้าพิมพ์ space, enter หรือ tab ถือว่าจบบทคำปัจจุบัน
     if (char == ' ' || char == '\n' || char == '\r' || char == '\t') {
       if (char == '\n' || char == '\r' || char == '\t') {
+        if (char == '\n' || char == '\r') {
+          if (_currentWordWasSwapped && _currentBuffer.trim().isNotEmpty) {
+            _pendingLearnedWord = _currentBuffer.trim();
+          }
+          _commitPendingLearnedWord();
+        }
         // หากกด Enter/Return หรือ Tab ให้เคลียร์บัฟเฟอร์ทันทีและไม่ทำการแก้ไข เพื่อป้องกันปัญหา Autocomplete ใน Terminal/Editor
         _clearBuffers();
         return;
@@ -1188,6 +1200,9 @@ class _MainDashboardState extends State<MainDashboard> with WindowListener {
         if (!_isSlashTriggerOrPrefix(_currentBuffer)) {
           _processWordCorrection(_currentBuffer, char);
         }
+      }
+      if (_currentWordWasSwapped && _currentBuffer.trim().isNotEmpty) {
+        _pendingLearnedWord = _currentBuffer.trim();
       }
       
       // ชะลอการล้างสะสมตัวเคาะวรรค/จบประโยคลงในบัฟเฟอร์ เพื่อให้ปุ่ม Hotkey ทำงานได้ย้อนหลัง 1 คำ
@@ -1202,16 +1217,21 @@ class _MainDashboardState extends State<MainDashboard> with WindowListener {
       // For printable characters, mirror FIRST so that the sandbox text is updated before continuous autocorrect check is called
       _mirrorCharToSandbox(char);
 
-      // 2. ถ้าเริ่มพิมพ์ตัวอักษรถัดไป ให้ล้างประวัติคำก่อนหน้าที่เคาะวรรคไปแล้ว
+      // 2. ถ้าเริ่มพิมพ์ตัวอักษรถัดไป ให้ยืนยันการบันทึกคำก่อนหน้า (ที่ไม่ได้ถูกกดลบหรือลูกศรย้อนกลับ) แล้วล้างประวัติคำก่อนหน้าที่เคาะวรรคไปแล้ว
       if (_currentBuffer.isNotEmpty) {
         final lastChar = _currentBuffer.substring(_currentBuffer.length - 1);
         if (lastChar == ' ' || lastChar == '\n' || lastChar == '\r' || lastChar == '\t') {
+          _commitPendingLearnedWord();
           _currentBuffer = '';
           _bufferLayouts.clear();
           _isLayoutDecidedForCurrentWord = false;
           _continuousSwitchStopped = false;
+          _currentWordWasSwapped = false;
           _lastCheckedLen = 0;
         }
+      } else if (_pendingLearnedWord != null) {
+        _commitPendingLearnedWord();
+        _currentWordWasSwapped = false;
       }
 
       // ตัวอักษรปกติ -> เพิ่มเข้าบัฟเฟอร์
@@ -1450,7 +1470,8 @@ class _MainDashboardState extends State<MainDashboard> with WindowListener {
     _syncBufferStatus();
 
     _saveHistory();
-    _addWordToIgnoreList(result.correctedWord);
+    _currentWordWasSwapped = true;
+    _pendingLearnedWord = RegExp(r'\s$').hasMatch(replacement) ? replacement.trim() : null;
   }
 
   int _calculateBackspaces(String textToDelete, String replacementText) {
@@ -1734,6 +1755,10 @@ class _MainDashboardState extends State<MainDashboard> with WindowListener {
       // เรียกใช้ autocorrection ด่วนสำหรับคำสุดท้าย (โดยไม่มีตัวอักษรลงท้าย endingChar = '')
       await _processWordCorrection(_currentBuffer, '');
     }
+    if (_currentWordWasSwapped && _currentBuffer.trim().isNotEmpty) {
+      _pendingLearnedWord = _currentBuffer.trim();
+    }
+    _commitPendingLearnedWord();
     _clearBuffers();
     
     // อัปเดตสถานะกลับไปเป็น false ทันที
@@ -1761,6 +1786,11 @@ class _MainDashboardState extends State<MainDashboard> with WindowListener {
     _isLayoutDecidedForCurrentWord = false; // ปลดล็อกการตรวจภาษาเมื่อกดย้อนกลับ
     _continuousSwitchStopped = false; // ปลดล็อกการหยุดเช็คต่อเนื่อง
     _lastCheckedLen = 0;
+    if (_pendingLearnedWord != null || _currentWordWasSwapped) {
+      AppLogger.log("Dart: Cancelled pending dictionary word learning ('${_pendingLearnedWord ?? _currentBuffer}') due to Backspace.");
+    }
+    _pendingLearnedWord = null;
+    _currentWordWasSwapped = false;
     if (_currentBuffer.isNotEmpty) {
       final int lenBefore = _currentBuffer.length;
       _currentBuffer = _currentBuffer.characters.skipLast(1).toString();
@@ -1798,6 +1828,11 @@ class _MainDashboardState extends State<MainDashboard> with WindowListener {
   }
 
   void _clearBuffers() {
+    if (_pendingLearnedWord != null || _currentWordWasSwapped) {
+      AppLogger.log("Dart: Cancelled pending dictionary word learning ('${_pendingLearnedWord ?? _currentBuffer}') due to navigation/buffer clear.");
+    }
+    _pendingLearnedWord = null;
+    _currentWordWasSwapped = false;
     _currentBuffer = '';
     _bufferLayouts.clear();
     _slashBuffer = '';
@@ -1893,9 +1928,9 @@ class _MainDashboardState extends State<MainDashboard> with WindowListener {
     }
 
     _saveHistory();
+    _currentWordWasSwapped = true;
+    _pendingLearnedWord = corrected.trim();
   }
-
-  // ประมวลผลแก้ระดับคำ (Local - Zero Latency + AI Fallback)
   Future<void> _processWordCorrection(String word, String endingChar) async {
     final int capturedKeystrokes = _lastOsKeystrokeCount; // Capture keystrokes AT THIS MOMENT
     
@@ -2100,7 +2135,8 @@ class _MainDashboardState extends State<MainDashboard> with WindowListener {
         }
         
         _removeWordFromIgnoreList(corrected);
-        _addWordToIgnoreList(original);
+        _currentWordWasSwapped = true;
+        _pendingLearnedWord = original.trim();
         return;
       }
       
@@ -2127,10 +2163,10 @@ class _MainDashboardState extends State<MainDashboard> with WindowListener {
         _lastReplacement = null;
         _canUndo = false;
         
-        // ลบคำที่สลับผิดออกจาก Ignore list และบันทึกคำที่ถูกต้องแทน
+        // ลบคำที่สลับผิดออกจาก Ignore list และรอให้ผู้ใช้พิมพ์จบคำก่อนจึงค่อยบันทึกคำที่ถูกต้อง
         _removeWordFromIgnoreList(corrected);
-        _addWordToIgnoreList(original);
-        _addWordToIgnoreList(replacement);
+        _currentWordWasSwapped = true;
+        _pendingLearnedWord = RegExp(r'\s$').hasMatch(replacement) ? replacement.trim() : null;
         return;
       }
     }
@@ -2184,8 +2220,9 @@ class _MainDashboardState extends State<MainDashboard> with WindowListener {
         _bufferLayouts.add(targetLayout);
       }
       
-      // บันทึกคำแปลที่ถูกต้องลง Dictionary/Ignore list
-      _addWordToIgnoreList(converted);
+      // ชะลอการบันทึกลง Dictionary จนกว่าผู้ใช้จะพิมพ์จบคำและเคาะ Space/Enter โดยไม่กด Backspace หรือลูกศรย้อนกลับ
+      _currentWordWasSwapped = true;
+      _pendingLearnedWord = RegExp(r'\s$').hasMatch(converted) ? converted.trim() : null;
       return;
     }
 
@@ -2244,15 +2281,22 @@ class _MainDashboardState extends State<MainDashboard> with WindowListener {
       
       _fullSentenceBuffer = _fullSentenceBuffer.substring(0, _fullSentenceBuffer.length - (lastWord + trailing).length) + replacement;
       
-      // บันทึกคำแปลที่ถูกต้องลง Dictionary/Ignore list
-      _addWordToIgnoreList(converted);
+      // ชะลอการบันทึกลง Dictionary จนกว่าผู้ใช้จะพิมพ์คำถัดไปโดยไม่กด Backspace หรือลูกศรย้อนกลับ
+      _currentWordWasSwapped = true;
+      _pendingLearnedWord = converted.trim();
     }
   }
 
   // เพิ่มคำศัพท์ลงรายการละเว้น (Ignore list / dict) โดยอัตโนมัติ
   Future<void> _addWordToIgnoreList(String word) async {
-    final lowerWord = word.trim().toLowerCase();
+    final trimmedWord = word.trim();
+    final lowerWord = trimmedWord.toLowerCase();
     if (lowerWord.isEmpty || lowerWord.length < 2) return;
+
+    if (!AutocorrectEngine.isSafeWordToAutoLearn(trimmedWord)) {
+      AppLogger.log("Dart: Rejected unsafe/wrong-layout word from auto-learn dictionary: '$trimmedWord'");
+      return;
+    }
 
     // ถ้าเป็นภาษาอังกฤษ ให้เพิ่มในคลังคำศัพท์ภาษาอังกฤษของผู้ใช้ด้วย เพื่อให้ระบบรู้จักในการตรวจแก้ครั้งถัดไป
     // ต้องตรวจสอบรูปแบบคำภาษาอังกฤษที่ถูกต้องด้วย (ห้ามมีตัวเลขหรือสัญลักษณ์ เพื่อป้องกันคำคีย์บอร์ดขยะเช่น 0yfwx)
@@ -2271,7 +2315,7 @@ class _MainDashboardState extends State<MainDashboard> with WindowListener {
         _ignoredWords.add(lowerWord);
       });
       await _saveSetting('ignoredWords', _ignoredWords);
-      AppLogger.log("Dart: Auto-added word to ignore list (dict) via hotkey: '$lowerWord'");
+      AppLogger.log("Dart: Auto-added word to ignore list (dict): '$lowerWord'");
     }
   }
 
